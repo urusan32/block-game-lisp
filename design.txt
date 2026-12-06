@@ -130,22 +130,38 @@ key events into keys for the screens, draws the current screen, and plays the qu
 sounds and the current theme.
 
 ### Data representation
-- Board: a 20x10 2D array. Each cell is nil (empty) or a piece keyword (:i, :o, ...)
-  used for its colour. Row 0 is the top.
+- Board: a vector of 20 rows, each a vector of 10 cells. Each cell is nil (empty) or a
+  piece keyword (:i, :o, ...) used for its colour. Row 0 is the top. Clearing lines
+  is a filter: keep the rows that aren't full and add empty rows at the top.
 - Pieces: each rotation is a list of (row . col) offsets inside the piece's box (4x4 for
   I, 3x3 for the others, 2x2 for O). A piece in play is its type, rotation index, and
   the board position of its box. The I box starts one row above the board (row -1) with
   the flat I in the box's second row, so the flat I spawns in row 0. Turning it upright
   would need row -1, which counts as blocked, so it must fall one row first, as the
   spec requires.
-- Wall-kick offsets (0 -1 +1 -2 +2) and the gravity table are constant data.
+- A piece in play is an immutable value. Shifting, rotating with kicks and spawning all
+  build a list of candidate positions and keep the first one that fits.
+- Wall kicks and the spawn scan use the same column offsets: 0, -1, +1, -2, +2, ...
+  (ZIGZAG). Kicks take the first 5; spawning takes enough to cover every column.
+- Sideways auto-repeat keeps the held directions as a stack, newest first. The top of
+  the stack is the direction that repeats.
+- High scores: inserting a score is a stable sort of the list plus the new entry,
+  cut to the top 10. A score qualifies if the new entry survives the cut.
+- The gravity table is constant data. Levels past its end use its last entry.
+- The current piece's board cells (active-cells) are the one source for collision
+  checks, locking, the test board strings and drawing.
+- Options are a table of (label, app slot, number of values). A switch has 2 values,
+  so stepping it by +1 or -1 with wrap-around toggles it. The main menu is a table of
+  (label, function).
+- Every note is a slide (from-frequency, to-frequency, beats). A plain note slides
+  from a pitch to itself; a rest has no frequency.
 
 ### Using Lisp's strengths
 - Macros as small DSLs:
   - defpiece takes ASCII art for the spawn orientation and computes all four
     rotations at macro-expansion time. No rotation tables are written by hand.
-  - define-font: glyphs are string art like ".###. #...# ..." compiled into bit
-    vectors at compile time.
+  - define-font: glyphs are string art like ".###. #...# ..." compiled at compile
+    time into (row . col) cell lists by the same parser defpiece uses.
   - Music and sound effects are written as data, e.g.
       (deftheme *menu-theme* (:tempo 100)
         (:square :duty 0.25 :volume 0.10 (e5 1) (g5 1) (c6 3/2) ...)

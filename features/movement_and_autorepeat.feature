@@ -96,3 +96,14 @@ Feature: Moving sideways
       """
       ....@@....
       """
+
+  Scenario: Releasing the other direction doesn't restart the repeat
+    When the player holds Left
+    And the player holds Right
+    And 100 ms pass
+    And the player releases Left
+    And 70 ms pass
+    Then the top of the board should be:
+      """
+      .....@@...
+      """

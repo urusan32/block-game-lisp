@@ -102,19 +102,13 @@ empty list; bad lines are skipped."
         t)
     (error () nil)))
 
+(defun insert-score (entry entries)
+  "Insert ENTRY below any equal scores (the sort is stable). Returns the new
+top-10 list and the 0-based position of ENTRY in it (or NIL if it didn't make
+the list)."
+  (let ((new (top-scores (append entries (list entry)))))
+    (values new (position entry new))))
+
 (defun score-qualifies-p (score entries)
   "True if SCORE would make the top 10."
-  (or (< (length entries) +max-scores+)
-      (> score (score-entry-score (car (last entries))))))
-
-(defun insert-score (entry entries)
-  "Insert ENTRY below any equal scores. Returns the new top-10 list and the
-0-based position of ENTRY in it (or NIL if it didn't make the list)."
-  (let* ((pos (or (position-if (lambda (e) (< (score-entry-score e)
-                                              (score-entry-score entry)))
-                               entries)
-                  (length entries)))
-         (new (append (subseq entries 0 pos) (list entry) (subseq entries pos))))
-    (if (< pos +max-scores+)
-        (values (subseq new 0 (min +max-scores+ (length new))) pos)
-        (values entries nil))))
+  (and (nth-value 1 (insert-score (make-score-entry "" score 0) entries)) t))

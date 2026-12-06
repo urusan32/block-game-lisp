@@ -143,6 +143,22 @@ Feature: High scores
     Then the screen should be main-menu
     And the high score list should have 10 entries
 
+  Scenario: A new score goes below equal scores already in the list
+    Given the high score list is:
+      | Initials | Score | Level |
+      | AAA      | 1000  | 3     |
+      | BBB      | 500   | 1     |
+    And a new game with the pieces O
+    When the game ends with a score of 1000 at level 2
+    And the player types NEW
+    And the player presses Enter
+    Then the high score list should be:
+      | Initials | Score | Level |
+      | AAA      | 1000  | 3     |
+      | NEW      | 1000  | 2     |
+      | BBB      | 500   | 1     |
+    And entry 2 should be highlighted
+
   Scenario: Esc also leaves the game over screen
     Given the high score list has 10 scores of 1000
     And a new game with the pieces O

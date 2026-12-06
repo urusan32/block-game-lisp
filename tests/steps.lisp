@@ -85,13 +85,13 @@ scenario can fill cells under it and then spawn a new piece."
   (let ((board (block-game::game-board (game))))
     (dotimes (r +rows+)
       (dotimes (c +cols+)
-        (setf (aref board r c) nil)))
+        (setf (board-cell board r c) nil)))
     (loop for line in rows
           for r from first-row
           do (loop for ch across line
                    for c from 0
                    unless (char= ch #\.)
-                     do (setf (aref board r c) :o)))))
+                     do (setf (board-cell board r c) :o)))))
 
 (defun compare-rows (expected actual what)
   (unless (equal expected actual)

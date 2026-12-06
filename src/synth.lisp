@@ -26,17 +26,19 @@
             (* 440d0 (expt 2d0 (/ (- midi 69) 12d0)))))))
 
   (defun compile-notes (forms)
-    "Expand a list of note forms into (FREQ . BEATS) and (:slide F1 F2 . BEATS)
-events. Forms are (NOTE BEATS), (:slide FROM TO BEATS) and (:repeat N FORMS...)."
+    "Expand a list of note forms into (FROM-FREQ TO-FREQ BEATS) events. A plain
+note is a slide from a pitch to itself; a rest has NIL frequencies. Forms are
+(NOTE BEATS), (:slide FROM TO BEATS) and (:repeat N FORMS...)."
     (loop for form in forms
           append (case (first form)
                    (:repeat (loop repeat (second form)
                                   append (compile-notes (cddr form))))
                    (:slide (destructuring-bind (from to beats) (rest form)
-                             (list (list* :slide (note-frequency from) (note-frequency to)
-                                          (rational beats)))))
+                             (list (list (note-frequency from) (note-frequency to)
+                                         (rational beats)))))
                    (t (destructuring-bind (note beats) form
-                        (list (cons (note-frequency note) (rational beats))))))))
+                        (let ((f (note-frequency note)))
+                          (list (list f f (rational beats)))))))))
 
   (defun compile-voice (spec)
     "SPEC is (WAVE [:duty D] [:volume V] NOTE-FORMS...)."
@@ -71,8 +73,8 @@ events. Forms are (NOTE BEATS), (:slide FROM TO BEATS) and (:repeat N FORMS...).
   (round (* beats 60 +sample-rate+) tempo))
 
 (defun voice-length (voice tempo)
-  (loop for event in (getf voice :notes)
-        sum (beats-to-samples (if (eq (car event) :slide) (cdddr event) (cdr event)) tempo)))
+  (loop for (nil nil beats) in (getf voice :notes)
+        sum (beats-to-samples beats tempo)))
 
 (defun render-voice (voice tempo buffer)
   "Add VOICE into BUFFER."
@@ -83,30 +85,32 @@ events. Forms are (NOTE BEATS), (:slide FROM TO BEATS) and (:repeat N FORMS...).
         (phase 0d0)
         (pos 0))
     (declare (type double-float phase duty volume) (type fixnum pos))
-    (dolist (event (getf voice :notes))
-      (let* ((slide (eq (car event) :slide))
-             (f1 (if slide (cadr event) (car event)))
-             (f2 (if slide (caddr event) f1))
-             (n (beats-to-samples (if slide (cdddr event) (cdr event)) tempo))
-             (attack (min (floor n 4) (round (* 0.004 +sample-rate+))))
-             (release (min (floor n 3) (round (* 0.03 +sample-rate+)))))
-        (when f1
-          (dotimes (i n)
-            (let* ((frac (/ (float i 1d0) n))
-                   (freq (if slide (* f1 (expt (/ f2 f1) frac)) f1))
-                   (env (* (cond ((< i attack) (/ (float i 1d0) attack))
-                                 ((> i (- n release)) (/ (float (- n i) 1d0) release))
-                                 (t 1d0))
-                           ;; Square notes fade a little over their length.
-                           (if (eq wave :square) (- 1d0 (* 0.35d0 frac)) 1d0)))
-                   (p (- phase (ffloor phase)))
-                   (value (ecase wave
-                            (:square (if (< p duty) 1d0 -1d0))
-                            (:triangle (- (* 4d0 (abs (- p 0.5d0))) 1d0)))))
-              (declare (type double-float frac freq env p value))
-              (incf (aref buffer (+ pos i)) (coerce (* value env volume) 'single-float))
-              (setf phase (+ phase (/ freq +sample-rate+))))))
-        (incf pos n)))
+    (loop for (f1 f2 beats) in (getf voice :notes)
+          for n = (beats-to-samples beats tempo)
+          for attack = (min (floor n 4) (round (* 0.004 +sample-rate+)))
+          for release = (min (floor n 3) (round (* 0.03 +sample-rate+)))
+          do (when f1
+               ;; The frequency glides geometrically from F1 to F2, so each
+               ;; sample multiplies it by the same ratio (1 for a plain note).
+               (let ((freq (float f1 1d0))
+                     (ratio (expt (/ f2 f1) (/ 1d0 n))))
+                 (declare (type double-float freq ratio))
+                 (dotimes (i n)
+                   (let* ((frac (/ (float i 1d0) n))
+                          (env (* (cond ((< i attack) (/ (float i 1d0) attack))
+                                        ((> i (- n release)) (/ (float (- n i) 1d0) release))
+                                        (t 1d0))
+                                  ;; Square notes fade a little over their length.
+                                  (if (eq wave :square) (- 1d0 (* 0.35d0 frac)) 1d0)))
+                          (p (- phase (ffloor phase)))
+                          (value (ecase wave
+                                   (:square (if (< p duty) 1d0 -1d0))
+                                   (:triangle (- (* 4d0 (abs (- p 0.5d0))) 1d0)))))
+                     (declare (type double-float frac env p value))
+                     (incf (aref buffer (+ pos i)) (coerce (* value env volume) 'single-float))
+                     (setf phase (+ phase (/ freq +sample-rate+))
+                           freq (* freq ratio))))))
+             (incf pos n))
     buffer))
 
 (defun render-score (score)

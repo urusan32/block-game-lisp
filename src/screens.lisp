@@ -7,11 +7,23 @@
 ;;; drawing is done by render.lisp, and sounds are queued as keywords for the
 ;;; front end to play. That keeps every screen testable without SDL.
 
-(defparameter *main-menu-items* '("Start" "High Scores" "Options" "Exit"))
-(defparameter *option-items* '("Music" "Music volume" "Sound effects" "Starting level"))
+(defparameter *main-menu*
+  '(("Start" . start-game)
+    ("High Scores" . show-high-scores)
+    ("Options" . open-options)
+    ("Exit" . quit-app))
+  "Main menu items and the function each one calls with the app.")
 
-(defun main-menu-items () *main-menu-items*)
-(defun option-items () *option-items*)
+(defparameter *options*
+  '(("Music" app-music-p 2)
+    ("Music volume" app-volume 11)
+    ("Sound effects" app-sfx-p 2)
+    ("Starting level" app-start-level 10))
+  "Each option: its label, the app slot holding it, and how many values it has.
+An option with 2 values is a switch (NIL or T); the others count from 0.")
+
+(defun main-menu-items () (mapcar #'car *main-menu*))
+(defun option-items () (mapcar #'first *options*))
 
 (defstruct app
   (screen :main-menu)
@@ -100,8 +112,9 @@
         (app-highlight app) nil)
   (go-to app :main-menu))
 
-(defun wrap (n count)
-  (mod n count))
+(defun cycle-cursor (index key count)
+  "Move a menu cursor up or down, wrapping around the COUNT items."
+  (mod (+ index (ecase key (:up -1) (:down 1))) count))
 
 ;;; Main menu
 
@@ -110,23 +123,24 @@
                                   :bag (funcall (app-bag-factory app))))
   (go-to app :playing))
 
+(defun show-high-scores (app) (go-to app :high-scores))
+
+(defun open-options (app)
+  (setf (app-option-index app) 0)
+  (go-to app :options))
+
+(defun quit-app (app) (setf (app-quit-p app) t))
+
 (define-screen :main-menu
   (:theme :menu)
   (:on-key (app key)
-    (let ((count (length *main-menu-items*)))
-      (case key
-        (:up (setf (app-menu-index app) (wrap (1- (app-menu-index app)) count))
-         (play-sound app :move))
-        (:down (setf (app-menu-index app) (wrap (1+ (app-menu-index app)) count))
-         (play-sound app :move))
-        (:enter
-         (play-sound app :rotate)
-         (ecase (app-menu-index app)
-           (0 (start-game app))
-           (1 (go-to app :high-scores))
-           (2 (setf (app-option-index app) 0)
-              (go-to app :options))
-           (3 (setf (app-quit-p app) t))))))))
+    (case key
+      ((:up :down)
+       (setf (app-menu-index app) (cycle-cursor (app-menu-index app) key (length *main-menu*)))
+       (play-sound app :move))
+      (:enter
+       (play-sound app :rotate)
+       (funcall (cdr (nth (app-menu-index app) *main-menu*)) app)))))
 
 ;;; Playing
 
@@ -217,37 +231,43 @@ the game ends."
     (when (member key '(:enter :escape))
       (go-main-menu app))))
 
-;;; Options
+;;; Options. A switch is the cyclic group of 2 values, so stepping it by +1
+;;; or -1 with wrap-around toggles it. Numbers wrap with Enter but stop at
+;;; their ends with Left and Right.
+
+(defun option-value (app index)
+  "The value of option INDEX as a number 0..size-1 (a switch is 0 or 1)."
+  (let ((value (funcall (second (nth index *options*)) app)))
+    (case value ((nil) 0) ((t) 1) (otherwise value))))
 
 (defun option-value-string (app index)
-  (ecase index
-    (0 (if (app-music-p app) "on" "off"))
-    (1 (princ-to-string (app-volume app)))
-    (2 (if (app-sfx-p app) "on" "off"))
-    (3 (princ-to-string (app-start-level app)))))
+  (destructuring-bind (label accessor size) (nth index *options*)
+    (declare (ignore label))
+    (let ((value (funcall accessor app)))
+      (if (= size 2)
+          (if value "on" "off")
+          (princ-to-string value)))))
 
 (defun change-option (app index delta &key wrap)
-  "Change option INDEX. Switches toggle; numbers move by DELTA, clamped to
-their range, or wrapping around if WRAP is true."
-  (flet ((adjust (value max)
-           (if wrap
-               (mod (+ value delta) (1+ max))
-               (max 0 (min max (+ value delta))))))
-    (ecase index
-      (0 (setf (app-music-p app) (not (app-music-p app))))
-      (1 (setf (app-volume app) (adjust (app-volume app) 10)))
-      (2 (setf (app-sfx-p app) (not (app-sfx-p app))))
-      (3 (setf (app-start-level app) (adjust (app-start-level app) 9))))))
+  "Step option INDEX by DELTA, wrapping around if WRAP is true or the option is
+a switch, and otherwise stopping at its ends."
+  (destructuring-bind (label accessor size) (nth index *options*)
+    (declare (ignore label))
+    (let* ((n (+ (option-value app index) delta))
+           (new (if (or wrap (= size 2))
+                    (mod n size)
+                    (max 0 (min (1- size) n)))))
+      (funcall (fdefinition (list 'setf accessor))
+               (if (= size 2) (= new 1) new)
+               app))))
 
 (define-screen :options
   (:theme :menu)
   (:on-key (app key)
-    (let ((count (length *option-items*))
-          (index (app-option-index app)))
+    (let ((index (app-option-index app)))
       (case key
-        (:up (setf (app-option-index app) (wrap (1- index) count))
-         (play-sound app :move))
-        (:down (setf (app-option-index app) (wrap (1+ index) count))
+        ((:up :down)
+         (setf (app-option-index app) (cycle-cursor index key (length *options*)))
          (play-sound app :move))
         (:left (change-option app index -1) (play-sound app :rotate))
         (:right (change-option app index 1) (play-sound app :rotate))

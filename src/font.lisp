@@ -2,7 +2,8 @@
 
 ;;; A 5x7 bitmap font, drawn as string art: each glyph is seven rows of five
 ;;; characters separated by spaces, '#' for a lit pixel. DEFINE-FONT turns the
-;;; art into bit vectors when the file is compiled.
+;;; art into (row . col) cell lists when the file is compiled, with the same
+;;; ART-CELLS that turns piece art into cells.
 
 (defconstant +glyph-width+ 5)
 (defconstant +glyph-height+ 7)
@@ -16,11 +17,7 @@
                  do (assert (and (= (length rows) +glyph-height+)
                                  (every (lambda (r) (= (length r) +glyph-width+)) rows))
                             () "Glyph ~S must be 7 rows of 5" char)
-                 collect `(setf (gethash ,char ,table)
-                                ,(coerce (loop for row in rows
-                                               nconc (loop for ch across row
-                                                           collect (if (char= ch #\#) 1 0)))
-                                         'simple-bit-vector)))
+                 collect `(setf (gethash ,char ,table) ',(art-cells rows)))
          ,table))))
 
 (define-font *font*
@@ -76,6 +73,7 @@
   (#\' "..#.. ..#.. ..... ..... ..... ..... ....."))
 
 (defun glyph (char)
+  "The lit (row . col) pixels of CHAR, or NIL for a blank or unknown character."
   (gethash (char-upcase char) *font*))
 
 (defun text-width (string scale)

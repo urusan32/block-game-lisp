@@ -64,12 +64,8 @@
     (use-color color)
     (loop for ch across string
           for gx from x by (* (1+ +glyph-width+) scale)
-          for bits = (glyph ch)
-          when bits
-            do (dotimes (row +glyph-height+)
-                 (dotimes (col +glyph-width+)
-                   (when (= 1 (sbit bits (+ col (* row +glyph-width+))))
-                     (sdl:fill-rect (+ gx (* col scale)) (+ y (* row scale)) scale scale)))))))
+          do (loop for (row . col) in (glyph ch)
+                   do (sdl:fill-rect (+ gx (* col scale)) (+ y (* row scale)) scale scale)))))
 
 ;;; Blocks
 
@@ -105,15 +101,9 @@
         (let ((cell (board-cell board r c)))
           (when cell
             (draw-block cell (+ +board-x+ (* c +cell+)) (+ +board-y+ (* r +cell+)) +cell+))))))
-  (let ((p (game-piece game)))
-    (when p
-      (loop for (r . c) in (piece-cells (active-type p) (active-rot p))
-            for row = (+ r (active-row p))
-            when (>= row 0)
-              do (draw-block (active-type p)
-                             (+ +board-x+ (* (+ c (active-col p)) +cell+))
-                             (+ +board-y+ (* row +cell+))
-                             +cell+)))))
+  (loop for (r . c) in (visible-piece-cells game)
+        do (draw-block (active-type (game-piece game))
+                       (+ +board-x+ (* c +cell+)) (+ +board-y+ (* r +cell+)) +cell+)))
 
 (defun draw-next (name x y)
   "Draw piece NAME centred in a 4x3-cell preview box at (X, Y)."
