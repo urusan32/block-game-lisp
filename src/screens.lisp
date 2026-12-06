@@ -57,15 +57,12 @@ An option with 2 values is a switch (NIL or T); the others count from 0.")
 
 ;;; Screen protocol, with DEFINE-SCREEN to declare a screen's behaviour in one place.
 
-(defgeneric screen-key (screen app key)
-  (:method (screen app key) (declare (ignore screen app key))))
-(defgeneric screen-release (screen app key)
-  (:method (screen app key) (declare (ignore screen app key))))
-(defgeneric screen-update (screen app ms)
-  (:method (screen app ms) (declare (ignore screen app ms))))
+(defgeneric screen-key (screen app key) (:method (screen app key)))
+(defgeneric screen-release (screen app key) (:method (screen app key)))
+(defgeneric screen-update (screen app ms) (:method (screen app ms)))
 (defgeneric screen-theme (screen)
   (:documentation "The music theme for SCREEN: :menu, :game or NIL for silence.")
-  (:method (screen) (declare (ignore screen)) :menu))
+  (:method (screen) :menu))
 
 (defmacro define-screen (name &body clauses)
   "Define the behaviour of screen NAME. Clauses:
@@ -76,27 +73,20 @@ An option with 2 values is a switch (NIL or T); the others count from 0.")
   (let ((s (gensym "SCREEN")))
     `(progn
        ,@(loop for (kind . rest) in clauses
-               collect
-               (ecase kind
-                 (:theme
-                  `(defmethod screen-theme ((,s (eql ,name)))
-                     ,(first rest)))
-                 ((:on-key :on-release :on-update)
-                  (destructuring-bind ((app arg) &body body) rest
-                    `(defmethod ,(ecase kind
-                                   (:on-key 'screen-key)
-                                   (:on-release 'screen-release)
-                                   (:on-update 'screen-update))
-                         ((,s (eql ,name)) ,app ,arg)
-                       (declare (ignorable ,app ,arg))
-                       ,@body)))))
+               collect (if (eq kind :theme)
+                           `(defmethod screen-theme ((,s (eql ,name))) ,(first rest))
+                           (destructuring-bind ((app arg) &body body) rest
+                             `(defmethod ,(ecase kind
+                                            (:on-key 'screen-key)
+                                            (:on-release 'screen-release)
+                                            (:on-update 'screen-update))
+                                  ((,s (eql ,name)) ,app ,arg)
+                                ,@body))))
        ',name)))
 
 (defun app-key (app key pressed-p)
   "Deliver a key press or release to the current screen."
-  (if pressed-p
-      (screen-key (app-screen app) app key)
-      (screen-release (app-screen app) app key)))
+  (funcall (if pressed-p #'screen-key #'screen-release) (app-screen app) app key))
 
 (defun app-update (app ms)
   (screen-update (app-screen app) app ms))
@@ -235,31 +225,20 @@ the game ends."
 ;;; or -1 with wrap-around toggles it. Numbers wrap with Enter but stop at
 ;;; their ends with Left and Right.
 
-(defun option-value (app index)
-  "The value of option INDEX as a number 0..size-1 (a switch is 0 or 1)."
-  (let ((value (funcall (second (nth index *options*)) app)))
-    (case value ((nil) 0) ((t) 1) (otherwise value))))
-
 (defun option-value-string (app index)
-  (destructuring-bind (label accessor size) (nth index *options*)
-    (declare (ignore label))
+  (destructuring-bind (accessor size) (rest (nth index *options*))
     (let ((value (funcall accessor app)))
-      (if (= size 2)
-          (if value "on" "off")
-          (princ-to-string value)))))
+      (cond ((/= size 2) (princ-to-string value)) (value "on") (t "off")))))
 
 (defun change-option (app index delta &key wrap)
   "Step option INDEX by DELTA, wrapping around if WRAP is true or the option is
-a switch, and otherwise stopping at its ends."
-  (destructuring-bind (label accessor size) (nth index *options*)
-    (declare (ignore label))
-    (let* ((n (+ (option-value app index) delta))
-           (new (if (or wrap (= size 2))
-                    (mod n size)
-                    (max 0 (min (1- size) n)))))
-      (funcall (fdefinition (list 'setf accessor))
-               (if (= size 2) (= new 1) new)
-               app))))
+a switch, and otherwise stopping at its ends. A switch counts as 0 or 1."
+  (destructuring-bind (accessor size) (rest (nth index *options*))
+    (let* ((switch (= size 2))
+           (value (funcall accessor app))
+           (n (+ delta (if switch (if value 1 0) value)))
+           (new (if (or wrap switch) (mod n size) (max 0 (min (1- size) n)))))
+      (funcall (fdefinition `(setf ,accessor)) (if switch (= new 1) new) app))))
 
 (define-screen :options
   (:theme :menu)

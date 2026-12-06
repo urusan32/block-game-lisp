@@ -9,39 +9,25 @@
 (defconstant +board-x+ 270)
 (defconstant +board-y+ 40)
 
-(defun hex-color (hex)
-  (list (ldb (byte 8 16) hex) (ldb (byte 8 8) hex) (ldb (byte 8 0) hex)))
-
 (defparameter *colors*
-  (loop for (name hex) in '((:background #x14162B)
-                            (:board #x1C1F3D)
-                            (:grid #x242851)
-                            (:frame #x5A5F99)
-                            (:panel #x1C1F3D)
-                            (:text #xE8E9F5)
-                            (:dim #x8C90BF)
-                            (:accent #xF7D154)
-                            (:highlight #x49BEAA)
-                            ;; Piece colours
-                            (:i #xE86A92)
-                            (:o #xF7D154)
-                            (:t #x49BEAA)
-                            (:s #x8F6FD8)
-                            (:z #xF28C38)
-                            (:j #x4C86D9)
-                            (:l #x7BC950))
-        collect (cons name (hex-color hex))))
+  '(:background #x14162B :board #x1C1F3D :grid #x242851 :frame #x5A5F99 :panel #x1C1F3D
+    :text #xE8E9F5 :dim #x8C90BF :accent #xF7D154 :highlight #x49BEAA
+    ;; Piece colours
+    :i #xE86A92 :o #xF7D154 :t #x49BEAA :s #x8F6FD8 :z #xF28C38 :j #x4C86D9 :l #x7BC950))
 
-(defun color (name)
-  (or (cdr (assoc name *colors*)) (error "No colour ~S" name)))
+(defun rgb (color)
+  "COLOR as a list (R G B). COLOR is a name in *COLORS* or already a list."
+  (if (listp color)
+      color
+      (let ((hex (or (getf *colors* color) (error "No colour ~S" color))))
+        (list (ldb (byte 8 16) hex) (ldb (byte 8 8) hex) (ldb (byte 8 0) hex)))))
 
 (defun use-color (color)
-  (destructuring-bind (r g b) (if (keywordp color) (color color) color)
-    (sdl:set-color r g b)))
+  (apply #'sdl:set-color (rgb color)))
 
 (defun shade (color factor)
   "Lighten (FACTOR > 1) or darken (FACTOR < 1) a colour."
-  (mapcar (lambda (c) (max 0 (min 255 (round (* c factor))))) (if (keywordp color) (color color) color)))
+  (mapcar (lambda (c) (max 0 (min 255 (round (* c factor))))) (rgb color)))
 
 (defun rect (color x y w h)
   (use-color color)
@@ -71,15 +57,11 @@
 
 (defun draw-block (name x y size)
   "A bevelled block: lighter top and left edges, darker bottom and right."
-  (let ((base (color name))
+  (let ((base (rgb name))
         (edge (max 2 (floor size 8))))
     (rect (shade base 0.6) x y size size)
     (rect (shade base 1.35) x y (- size edge) (- size edge))
     (rect base (+ x edge) (+ y edge) (- size (* 2 edge)) (- size (* 2 edge)))))
-
-(defun draw-piece-shape (name rot x y size)
-  (loop for (r . c) in (piece-cells name rot)
-        do (draw-block name (+ x (* c size)) (+ y (* r size)) size)))
 
 ;;; Playing field
 
@@ -95,31 +77,28 @@
 
 (defun draw-board (game)
   (draw-board-background)
-  (let ((board (game-board game)))
+  (flet ((draw-cell (name r c)
+           (draw-block name (+ +board-x+ (* c +cell+)) (+ +board-y+ (* r +cell+)) +cell+)))
     (dotimes (r +rows+)
       (dotimes (c +cols+)
-        (let ((cell (board-cell board r c)))
-          (when cell
-            (draw-block cell (+ +board-x+ (* c +cell+)) (+ +board-y+ (* r +cell+)) +cell+))))))
-  (loop for (r . c) in (visible-piece-cells game)
-        do (draw-block (active-type (game-piece game))
-                       (+ +board-x+ (* c +cell+)) (+ +board-y+ (* r +cell+)) +cell+)))
+        (let ((cell (board-cell (game-board game) r c)))
+          (when cell (draw-cell cell r c)))))
+    (loop for (r . c) in (visible-piece-cells game)
+          do (draw-cell (active-type (game-piece game)) r c))))
 
 (defun draw-next (name x y)
-  "Draw piece NAME centred in a 4x3-cell preview box at (X, Y)."
-  (let* ((size 22)
-         (w (* 5 size)) (h (* 4 size)))
+  "Draw piece NAME centred in a preview box at (X, Y)."
+  (let* ((size 22) (w (* 5 size)) (h (* 4 size)))
     (rect :panel x y w h)
     (frame :frame x y w h)
     (when name
-      (let* ((cells (piece-cells name 0))
-             (min-r (reduce #'min cells :key #'car)) (max-r (reduce #'max cells :key #'car))
-             (min-c (reduce #'min cells :key #'cdr)) (max-c (reduce #'max cells :key #'cdr))
-             (pw (* size (1+ (- max-c min-c))))
-             (ph (* size (1+ (- max-r min-r))))
-             (ox (- (+ x (floor (- w pw) 2)) (* min-c size)))
-             (oy (- (+ y (floor (- h ph) 2)) (* min-r size))))
-        (draw-piece-shape name 0 ox oy size)))))
+      (let ((cells (piece-cells name 0)))
+        (flet ((offset (room key) ; centres the cells' span along one axis
+                 (/ (- room (* size (+ 1 (reduce #'min cells :key key) (reduce #'max cells :key key))))
+                    2)))
+          (loop with ox = (+ x (offset w #'cdr)) and oy = (+ y (offset h #'car))
+                for (r . c) in cells
+                do (draw-block name (+ ox (* c size)) (+ oy (* r size)) size)))))))
 
 (defun draw-stat (label value y)
   (draw-text label 560 y :scale 2 :color :dim)
@@ -202,14 +181,10 @@
     (cond ((app-qualifies-p app)
            (draw-text "NEW HIGH SCORE!" 400 290 :scale 2 :color :highlight :align :center)
            (draw-text "ENTER YOUR INITIALS" 400 315 :scale 2 :align :center)
-           (let ((shown (with-output-to-string (s)
-                          (loop for i below 3
-                                do (write-char (if (< i (length (app-initials app)))
-                                                   (char (app-initials app) i)
-                                                   #\_)
-                                               s)
-                                   (when (< i 2) (write-char #\Space s))))))
-             (draw-text shown 400 350 :scale 5 :color :accent :align :center)))
+           ;; The initials so far, padded with _ to three, spaced out: "A B _"
+           (let ((shown (subseq (concatenate 'string (app-initials app) "___") 0 3)))
+             (draw-text (format nil "~{~A~^ ~}" (coerce shown 'list)) 400 350
+                        :scale 5 :color :accent :align :center)))
           (t
            (draw-text "PRESS ENTER" 400 320 :scale 3 :align :center)))))
 
@@ -222,15 +197,15 @@
         (loop for e in scores
               for i from 0
               for y from 140 by 36
-              do (let ((color (if (eql i (app-highlight app)) :accent :text)))
-                   (when (eql i (app-highlight app))
-                     (rect (shade :highlight 0.45) 170 (- y 6) 460 32))
-                   (draw-text (format nil "~2D." (1+ i)) 250 y :scale 3 :color color :align :right)
-                   (draw-text (score-entry-initials e) 290 y :scale 3 :color color)
-                   (draw-text (princ-to-string (score-entry-score e)) 530 y :scale 3
-                                                                         :color color :align :right)
-                   (draw-text (princ-to-string (score-entry-level e)) 610 y :scale 3
-                                                                         :color color :align :right)))))
+              for highlight = (eql i (app-highlight app))
+              do (when highlight
+                   (rect (shade :highlight 0.45) 170 (- y 6) 460 32))
+                 (loop for (text x align) in `((,(format nil "~2D." (1+ i)) 250 :right)
+                                               (,(score-entry-initials e) 290 :left)
+                                               (,(score-entry-score e) 530 :right)
+                                               (,(score-entry-level e) 610 :right))
+                       do (draw-text (princ-to-string text) x y :scale 3 :align align
+                                     :color (if highlight :accent :text))))))
   (draw-text "PRESS ENTER" 400 560 :scale 2 :color :dim :align :center))
 
 (defmethod draw-screen ((screen (eql :options)) app)

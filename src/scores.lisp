@@ -20,46 +20,28 @@
              (format stream "Bad high score line ~S: ~A"
                      (malformed-line c) (malformed-reason c)))))
 
-(defun split-whitespace (string)
-  (let ((words '()) (start nil))
-    (loop for i from 0 to (length string)
-          for ch = (if (< i (length string)) (char string i) #\Space)
-          do (if (member ch '(#\Space #\Tab #\Return))
-                 (when start
-                   (push (subseq string start i) words)
-                   (setf start nil))
-                 (unless start (setf start i))))
-    (nreverse words)))
-
-(defun valid-initials-p (string)
-  (and (= (length string) 3)
-       (every (lambda (ch) (char<= #\A ch #\Z)) string)))
-
 (defun parse-count (string)
   "Parse a non-negative integer made only of digits, or return NIL."
-  (and (plusp (length string))
-       (every #'digit-char-p string)
-       (parse-integer string)))
+  (and (every #'digit-char-p string) (parse-integer string :junk-allowed t)))
 
 (defun parse-score-line (line)
   (flet ((bad (reason)
            (error 'malformed-score-line :line line :reason reason)))
-    (let ((words (split-whitespace line)))
+    (let ((words (remove "" (uiop:split-string line :separator '(#\Space #\Tab #\Return))
+                         :test #'string=)))
       (unless (= (length words) 3) (bad "expected INITIALS SCORE LEVEL"))
       (destructuring-bind (initials score level) words
-        (unless (valid-initials-p initials) (bad "initials must be three letters A-Z"))
+        (unless (and (= (length initials) 3) (every (lambda (ch) (char<= #\A ch #\Z)) initials))
+          (bad "initials must be three letters A-Z"))
         (let ((s (parse-count score))
               (l (parse-count level)))
           (unless s (bad "score is not a number"))
           (unless l (bad "level is not a number"))
           (make-score-entry initials s l))))))
 
-(defun sort-scores (entries)
-  "Highest score first; equal scores keep their order."
-  (stable-sort (copy-list entries) #'> :key #'score-entry-score))
-
 (defun top-scores (entries)
-  (let ((sorted (sort-scores entries)))
+  "The best 10 of ENTRIES, highest score first; equal scores keep their order."
+  (let ((sorted (stable-sort (copy-list entries) #'> :key #'score-entry-score)))
     (subseq sorted 0 (min +max-scores+ (length sorted)))))
 
 (defun read-scores (stream)
@@ -69,38 +51,25 @@ with a SKIP-LINE restart available."
    (loop for line = (read-line stream nil)
          while line
          for entry = (restart-case (parse-score-line line)
-                       (skip-line ()
-                         :report "Skip this line."
-                         nil))
+                       (skip-line () :report "Skip this line." nil))
          when entry collect entry)))
 
 (defun load-scores (path)
   "Load the high score list from PATH. A missing or unreadable file gives an
 empty list; bad lines are skipped."
-  (handler-case
-      (with-open-file (in path :direction :input :if-does-not-exist nil
-                               :external-format :latin-1)
-        (when in
-          (handler-bind ((malformed-score-line
-                           (lambda (c)
-                             (declare (ignore c))
-                             (invoke-restart 'skip-line))))
-            (read-scores in))))
-    (error () '())))
-
-(defun write-scores (entries stream)
-  (dolist (e entries)
-    (format stream "~A ~D ~D~%"
-            (score-entry-initials e) (score-entry-score e) (score-entry-level e))))
+  (ignore-errors
+   (with-open-file (in path :if-does-not-exist nil :external-format :latin-1)
+     (when in
+       (handler-bind ((malformed-score-line (lambda (c) (invoke-restart (find-restart 'skip-line c)))))
+         (read-scores in))))))
 
 (defun save-scores (entries path)
   "Write ENTRIES to PATH. Returns true on success; failures are ignored."
-  (handler-case
-      (with-open-file (out path :direction :output :if-exists :supersede
-                                :if-does-not-exist :create)
-        (write-scores entries out)
-        t)
-    (error () nil)))
+  (ignore-errors
+   (with-open-file (out path :direction :output :if-exists :supersede)
+     (dolist (e entries t)
+       (format out "~A ~D ~D~%"
+               (score-entry-initials e) (score-entry-score e) (score-entry-level e))))))
 
 (defun insert-score (entry entries)
   "Insert ENTRY below any equal scores (the sort is stable). Returns the new

@@ -22,9 +22,6 @@
   "The first N integers in the order 0, -1, 1, -2, 2, ..."
   (loop for i below n collect (if (oddp i) (- (ceiling i 2)) (floor i 2))))
 
-(defparameter *kick-offsets* (zigzag 5)
-  "Column offsets tried when rotating: 0, -1, +1, -2, +2.")
-
 (defun gravity-interval (level)
   (aref *gravity-table* (min level (1- (length *gravity-table*)))))
 
@@ -62,14 +59,11 @@
 
 (defun game-current-interval (game)
   (let ((normal (gravity-interval (game-level game))))
-    (if (game-soft-drop-p game)
-        (min normal +soft-drop-interval+)
-        normal)))
+    (if (game-soft-drop-p game) (min normal +soft-drop-interval+) normal)))
 
 (defun make-game (&key (start-level 0) (bag (make-bag)))
   "Start a new game. The first piece spawns immediately."
-  (let ((game (%make-game :start-level start-level :bag bag)))
-    (setf (game-next game) (bag-pop bag))
+  (let ((game (%make-game :start-level start-level :bag bag :next (bag-pop bag))))
     (spawn-next game)
     game))
 
@@ -97,25 +91,25 @@ can start partly above it)."
   "Put the first of CANDIDATES that fits the board in play. Returns it, or NIL."
   (let ((p (find-if (lambda (p) (cells-free-p (game-board game) (active-cells p)))
                     candidates)))
-    (when p
-      (setf (game-piece game) p))))
+    (and p (setf (game-piece game) p))))
 
 ;;; Spawning
 
 (defun spawn-piece (game name)
   "Put piece NAME in play at its start position, or at the nearest free column
-in the same rows. If nothing fits, the game is over. Returns true on success."
-  (let* ((def (piece-def name))
-         (start (make-active name 0 (piece-def-spawn-row def) (piece-def-spawn-col def))))
-    (cond ((try-place game (loop for dc in (zigzag (1+ (* 2 +cols+)))
-                                 collect (shifted start :dc dc)))
-           (setf (game-gravity-ms game) 0)
-           t)
-          (t
-           (setf (game-piece game) nil
-                 (game-over-p game) t)
-           (emit game :game-over)
-           nil))))
+in the same rows. If nothing fits, the game is over. Returns true on success.
+The start position puts the piece's top row in row 0 and centres it, rounding
+left. (Every piece's art starts in the left column of its box.)"
+  (let* ((cells (piece-cells name 0))
+         (start (make-active name 0 (- (reduce #'min cells :key #'car))
+                             (floor (- +cols+ 1 (reduce #'max cells :key #'cdr)) 2))))
+    (if (try-place game (loop for dc in (zigzag (1+ (* 2 +cols+)))
+                              collect (shifted start :dc dc)))
+        (setf (game-gravity-ms game) 0)
+        (progn (setf (game-piece game) nil
+                     (game-over-p game) t)
+               (emit game :game-over)
+               nil))))
 
 (defun spawn-next (game)
   (let ((name (game-next game)))
@@ -140,11 +134,10 @@ in the same rows. If nothing fits, the game is over. Returns true on success."
 
 (defun try-rotate (game direction)
   "Rotate by DIRECTION (+1 clockwise, -1 counter-clockwise), trying the kick
-offsets in order. Does nothing if no offset fits."
-  (let ((p (game-piece game)))
-    (when (try-place game (loop for dc in *kick-offsets*
-                                collect (shifted p :dc dc :drot direction)))
-      (emit game :rotate))))
+offsets 0, -1, +1, -2, +2 in order. Does nothing if no offset fits."
+  (when (try-place game (loop for dc in (zigzag 5)
+                              collect (shifted (game-piece game) :dc dc :drot direction)))
+    (emit game :rotate)))
 
 ;;; Locking and scoring
 
@@ -200,10 +193,8 @@ pressed or released."
        (setf (game-soft-drop-p game) pressed-p))
       (:hard-drop
        (when pressed-p (hard-drop game)))
-      (:rotate-cw
-       (when pressed-p (try-rotate game 1)))
-      (:rotate-ccw
-       (when pressed-p (try-rotate game -1))))))
+      ((:rotate-cw :rotate-ccw)
+       (when pressed-p (try-rotate game (if (eq action :rotate-cw) 1 -1)))))))
 
 (defun game-release-all (game)
   "Forget all held keys (used when pausing)."
@@ -237,11 +228,8 @@ before a gravity tick."
 
 (defun game-board-strings (game)
   "The board as a list of row strings: '.' empty, '#' locked, '@' current piece."
-  (let ((rows (loop for r below +rows+
-                    collect (let ((s (make-string +cols+)))
-                              (dotimes (c +cols+ s)
-                                (setf (char s c)
-                                      (if (board-cell (game-board game) r c) #\# #\.)))))))
+  (let ((rows (loop for row across (game-board game)
+                    collect (map 'string (lambda (cell) (if cell #\# #\.)) row))))
     (loop for (r . c) in (visible-piece-cells game)
           do (setf (char (nth r rows) c) #\@))
     rows))

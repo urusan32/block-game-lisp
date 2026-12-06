@@ -4,14 +4,9 @@
 (defpackage #:block-game.sdl
   (:use #:cl #:sb-alien)
   (:nicknames #:sdl)
-  (:export #:init #:shutdown #:window #:renderer
-           #:set-color #:fill-rect #:clear #:present #:ticks #:delay
-           #:poll-event #:event-type #:event-key #:event-repeat-p
-           #:+quit+ #:+key-down+ #:+key-up+
-           #:+key-right+ #:+key-left+ #:+key-down-arrow+ #:+key-up-arrow+
-           #:+key-return+ #:+key-kp-enter+ #:+key-escape+ #:+key-backspace+ #:+key-space+
-           #:open-audio #:queue-audio #:queued-audio-samples #:audio-device
-           #:read-pixels #:sdl-error))
+  (:export #:init #:shutdown #:set-color #:fill-rect #:clear #:present #:ticks #:delay
+           #:poll-event #:event-type #:event-key #:event-repeat-p #:+quit+ #:+key-down+ #:+key-up+
+           #:open-audio #:queue-audio #:queued-audio-samples #:read-pixels))
 
 (in-package #:block-game.sdl)
 
@@ -35,15 +30,10 @@
 (defconstant +key-down+ #x300)
 (defconstant +key-up+ #x301)
 
-(defconstant +key-return+ 13)
-(defconstant +key-escape+ 27)
-(defconstant +key-backspace+ 8)
-(defconstant +key-space+ 32)
-(defconstant +key-right+ #x4000004F)
-(defconstant +key-left+ #x40000050)
-(defconstant +key-down-arrow+ #x40000051)
-(defconstant +key-up-arrow+ #x40000052)
-(defconstant +key-kp-enter+ #x40000058)
+(defparameter *key-names*
+  '((13 . :enter) (#x40000058 . :enter) (27 . :escape) (8 . :backspace) (32 . :space)
+    (#x4000004F . :right) (#x40000050 . :left) (#x40000051 . :down) (#x40000052 . :up))
+  "SDL key codes and the key names the screens use. Letters a-z become characters.")
 
 (defconstant +audio-s16+ #x8010)
 (defconstant +event-size+ 56)
@@ -94,11 +84,11 @@
 (defvar *event* nil "Foreign buffer for SDL_Event, allocated by INIT.")
 (defvar *rect* nil "Foreign buffer for SDL_Rect, allocated by INIT.")
 
-(defun window () *window*)
-(defun renderer () *renderer*)
-(defun audio-device () *audio-device*)
-
 (defun null-sap-p (sap) (zerop (sb-sys:sap-int sap)))
+
+(defun checked (what sap)
+  "SAP, unless it is null, which means the SDL function WHAT failed."
+  (if (null-sap-p sap) (error "~A failed: ~A" what (sdl-error)) sap))
 
 (defun init (title width height)
   "Open a window and renderer. Audio is optional: if it fails to start, the
@@ -106,50 +96,43 @@ game runs silently."
   (when (minusp (%init +init-video+))
     (error "SDL_Init failed: ~A" (sdl-error)))
   (setf *event* (make-alien (unsigned 8) +event-size+)
-        *rect* (make-alien int 4))
-  (let ((window (%create-window title +window-centered+ +window-centered+ width height
-                                (logior +window-shown+ +window-resizable+))))
-    (when (null-sap-p window)
-      (error "SDL_CreateWindow failed: ~A" (sdl-error)))
-    (setf *window* window)
-    (let ((renderer (%create-renderer window -1 (logior +renderer-accelerated+
-                                                         +renderer-present-vsync+))))
-      (when (null-sap-p renderer)
-        (setf renderer (%create-renderer window -1 +renderer-software+)))
-      (when (null-sap-p renderer)
-        (error "SDL_CreateRenderer failed: ~A" (sdl-error)))
-      (setf *renderer* renderer)
-      (%set-logical-size renderer width height)))
+        *rect* (make-alien int 4)
+        *window* (checked "SDL_CreateWindow"
+                          (%create-window title +window-centered+ +window-centered+ width height
+                                          (logior +window-shown+ +window-resizable+)))
+        *renderer* (checked "SDL_CreateRenderer"
+                            (let ((fast (%create-renderer *window* -1 (logior +renderer-accelerated+
+                                                                               +renderer-present-vsync+))))
+                              (if (null-sap-p fast)
+                                  (%create-renderer *window* -1 +renderer-software+)
+                                  fast))))
+  (%set-logical-size *renderer* width height)
   t)
 
 (defun open-audio (sample-rate)
   "Open a mono signed 16-bit audio device in queue mode. Returns true on success."
-  (when (minusp (%init-subsystem +init-audio+))
-    (return-from open-audio nil))
-  (let* ((spec (make-alien (unsigned 8) 32))
-         (sap (alien-sap spec)))
-    (unwind-protect
-         (progn
-           (dotimes (i 32) (setf (sb-sys:sap-ref-8 sap i) 0))
-           (setf (sb-sys:sap-ref-32 sap 0) sample-rate    ; freq
-                 (sb-sys:sap-ref-16 sap 4) +audio-s16+    ; format
-                 (sb-sys:sap-ref-8 sap 6) 1               ; channels
-                 (sb-sys:sap-ref-16 sap 8) 1024)          ; samples (buffer size)
-           (let ((dev (%open-audio-device (sb-sys:int-sap 0) 0 sap (sb-sys:int-sap 0) 0)))
-             (when (plusp dev)
-               (setf *audio-device* dev)
-               (%pause-audio-device dev 0)
-               t)))
-      (free-alien spec))))
+  (with-alien ((spec (array (unsigned 8) 32)))
+    (let ((sap (alien-sap spec)))
+      (dotimes (i 32) (setf (sb-sys:sap-ref-8 sap i) 0))
+      (setf (sb-sys:sap-ref-32 sap 0) sample-rate    ; freq
+            (sb-sys:sap-ref-16 sap 4) +audio-s16+    ; format
+            (sb-sys:sap-ref-8 sap 6) 1               ; channels
+            (sb-sys:sap-ref-16 sap 8) 1024)          ; samples (buffer size)
+      (unless (minusp (%init-subsystem +init-audio+))
+        (setf *audio-device* (%open-audio-device (sb-sys:int-sap 0) 0 sap (sb-sys:int-sap 0) 0))
+        (when (plusp *audio-device*)
+          (%pause-audio-device *audio-device* 0)
+          t)))))
 
 (defun shutdown ()
   (when (plusp *audio-device*)
     (%close-audio-device *audio-device*)
     (setf *audio-device* 0))
-  (when *renderer* (%destroy-renderer *renderer*) (setf *renderer* nil))
-  (when *window* (%destroy-window *window*) (setf *window* nil))
-  (when *event* (free-alien *event*) (setf *event* nil))
-  (when *rect* (free-alien *rect*) (setf *rect* nil))
+  (when *renderer* (%destroy-renderer *renderer*))
+  (when *window* (%destroy-window *window*))
+  (when *event* (free-alien *event*))
+  (when *rect* (free-alien *rect*))
+  (setf *renderer* nil *window* nil *event* nil *rect* nil)
   (%quit))
 
 ;;; Drawing
@@ -188,8 +171,11 @@ game runs silently."
   (sb-sys:sap-ref-32 (alien-sap *event*) 0))
 
 (defun event-key ()
-  "The key code (SDL_Keycode) of a keyboard event."
-  (sb-sys:signed-sap-ref-32 (alien-sap *event*) 20))
+  "The key of a keyboard event: a name from *KEY-NAMES*, an upper-case letter or NIL."
+  (let ((code (sb-sys:signed-sap-ref-32 (alien-sap *event*) 20)))
+    (if (<= (char-code #\a) code (char-code #\z))
+        (char-upcase (code-char code))
+        (cdr (assoc code *key-names*)))))
 
 (defun event-repeat-p ()
   (plusp (sb-sys:sap-ref-8 (alien-sap *event*) 13)))

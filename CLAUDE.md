@@ -44,8 +44,8 @@ feature files along with the code.
   source, `touch` the file (or delete the cache directory) and rerun.
 - `make test` muffles compiler warnings. Use the compile command above to see them.
 - The front end (synth, music, font, render) has no tests. Before refactoring it,
-  save a baseline and compare after: dump `render-score` of `*menu-theme*`,
-  `*game-theme*` and each entry of `*sound-scores*`, and take screenshots of each
+  save a baseline and compare after: dump `render-score` of each entry of
+  `*sound-scores*` (themes and sound effects), and take screenshots of each
   screen. Mask float traps around this the way `main` does
   (`sb-int:with-float-traps-masked`). Keep the script in the scratchpad.
 - When adding a scenario that passes immediately, check that it can fail: break

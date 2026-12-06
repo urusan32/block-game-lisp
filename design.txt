@@ -86,7 +86,7 @@ The game is written in Common Lisp, targeting SBCL (Steel Bank Common Lisp).
   build.lisp             build the standalone executable (make build)
   src/package.lisp       package definitions
   src/sdl.lisp           minimal SDL2 bindings (window, renderer, events, audio queue, timer)
-  src/pieces.lisp        piece shapes (defined with a macro, rotations computed at compile time)
+  src/pieces.lisp        piece shapes (ASCII art; rotations computed from it), the bag
   src/board.lisp         board grid, collision, line clearing
   src/game.lisp          the rules: gravity, locking, rotation, spawning, scoring, levels, auto-repeat
   src/scores.lisp        high score list, scores.txt load/save
@@ -158,16 +158,18 @@ sounds and the current theme.
 
 ### Using Lisp's strengths
 - Macros as small DSLs:
-  - defpiece takes ASCII art for the spawn orientation and computes all four
-    rotations at macro-expansion time. No rotation tables are written by hand.
+  - Pieces are a table of ASCII art for the spawn orientation; all four rotations
+    are computed from the art. No rotation tables are written by hand. The start
+    position comes from the shape too: top row in row 0, centred, rounding left.
   - define-font: glyphs are string art like ".###. #...# ..." compiled at compile
-    time into (row . col) cell lists by the same parser defpiece uses.
+    time into (row . col) cell lists by the same parser the piece art uses.
   - Music and sound effects are written as data, e.g.
-      (deftheme *menu-theme* (:tempo 100)
-        (:square :duty 0.25 :volume 0.10 (e5 1) (g5 1) (c6 3/2) ...)
-        (:triangle :volume 0.22 (c3 1) (g3 1) (:repeat 4 (a2 1/2) (a3 1/2)) ...))
+      (defscore :menu (:tempo 100)
+        ((:square :duty 0.25 :volume 0.10) (e5 1) (g5 1) (c6 3/2) ...)
+        ((:triangle :volume 0.22) (c3 1) (g3 1) (:repeat 4 (a2 1/2) (a3 1/2)) ...))
     Note names become frequencies at compile time, and each score is rendered into a
-    sample buffer once at startup. defsound defines sound effects the same way.
+    sample buffer once at startup. Themes (:menu, :game) and sound effects (:move,
+    :lock, ...) are all scores in one table, played by name.
   - defstep defines Gherkin steps with patterns like "the level should be {int}". The
     macro compiles the pattern into a matcher and binds the captured values ({int},
     {word}, {string}, {text}) as typed variables.
